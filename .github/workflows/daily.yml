@@ -1,0 +1,43 @@
+name: 毎朝のまとめ
+on:
+  schedule: # UTC。日本時間 6:37 と、失敗や遅れにそなえて 7:17
+    - cron: "37 21 * * *"
+    - cron: "17 22 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: daily
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -q -r requirements-cloud.txt
+      - name: まとめを作る
+        run: python cloud_build.py
+        env:
+          KABU_PASSPHRASE: ${{ secrets.KABU_PASSPHRASE }}
+          KABU_SKIP_IF_DONE: ${{ github.event_name == 'schedule' && '1' || '0' }}
+      - name: 保存する
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          git diff --cached --quiet || { git commit -qm "まとめを更新" && git push -q; }
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v5
