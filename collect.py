@@ -177,13 +177,31 @@ def item(q, name=None):
             "suspect": over_limit(q), "date": trade_date(q), "news": []}
 
 
+news_lock, news_at = threading.Lock(), [0.0]
+
+
+def google_news(url):
+    """続けて聞くと断られるので、間をあけて聞き、断られたら待って聞きなおす。"""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    for attempt in range(3):
+        with news_lock:
+            time.sleep(max(0, news_at[0] + 0.4 - time.time()))
+            news_at[0] = time.time()
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read()
+        except OSError as e:
+            print("Googleニュース:", getattr(e, "code", type(e).__name__))
+            if attempt == 2:
+                raise
+            time.sleep(8 * (attempt + 1))
+
+
 def fetch_news(query, lang="ja", limit=30):
     loc = {"hl": "ja", "gl": "JP", "ceid": "JP:ja"} if lang == "ja" else \
           {"hl": "en-US", "gl": "US", "ceid": "US:en"}
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": query, **loc})
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        root = ET.fromstring(r.read())
+    root = ET.fromstring(google_news(url))
     out = []
     for it in root.iter("item"):
         title, link = it.findtext("title") or "", it.findtext("link") or ""
@@ -426,5 +444,5 @@ def build_report(watch, everything=None):
     for it in (it for g in groups for it in g):
         it["news"] = found.get(it["sym"], [])
     if failed:
-        rep["errors"].append(f"銘柄のニュースが{len(failed)}件取れなかった")
+        rep["errors"].append("銘柄のニュースが一部取れなかった")
     return rep

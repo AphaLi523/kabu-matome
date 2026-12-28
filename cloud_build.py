@@ -5,6 +5,7 @@
 import base64
 import gzip
 import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import collect
+import events
 
 HERE = Path(__file__).resolve().parent
 OUT = Path(os.environ.get("KABU_OUT", HERE / "docs"))
@@ -62,6 +64,20 @@ def build_site():
     (OUT / "index.html").write_text(html.replace("<!--CLOUD-->", head), encoding="utf-8", newline="\n")
 
 
+def build_events(data, key):
+    """TOBなどの発表。新しく見つけたものは KABU_NEW のファイルに書き、公開したあとに通知する。"""
+    path = data / "events.json"
+    old = unseal(key, json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
+    result, fresh = events.update(old)
+    # 通知の宛先。合言葉を知らない人には当てられない名前にする
+    result["topic"] = "kabu-" + hmac.new(key, b"ntfy-topic", "sha256").hexdigest()[:32]
+    write(path, seal(key, result))
+    if os.environ.get("KABU_NEW"):
+        Path(os.environ["KABU_NEW"]).write_text(
+            json.dumps({"topic": result["topic"], "events": fresh}), encoding="utf-8")
+    print(f"発表: {len(result['items'])}件 新しい通知: {len(fresh)}件 エラー: {result['errors']}")
+
+
 def main():
     phrase = unicodedata.normalize("NFKC", os.environ.get("KABU_PASSPHRASE", "")).strip()
     if len(phrase) < MIN_LENGTH:
@@ -86,6 +102,9 @@ def main():
         salt = os.urandom(16)
         key = derive(phrase, salt)
         index = {"salt": b64(salt), "iterations": ITERATIONS, "check": seal(key, "ok"), "dates": []}
+    build_events(data, key)
+    if os.environ.get("KABU_MODE") == "events" and index["dates"]:
+        return
     if os.environ.get("KABU_SKIP_IF_DONE") == "1" and today in index["dates"]:
         print("今日のまとめはもうある")
         return
@@ -112,4 +131,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["notify"]:
+        new = json.loads(Path(os.environ["KABU_NEW"]).read_text(encoding="utf-8"))
+        events.notify(new["topic"], new["events"])
+    else:
+        main()

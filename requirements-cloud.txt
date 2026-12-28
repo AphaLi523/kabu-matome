@@ -1,1 +1,2 @@
 cryptography>=43
+pypdf>=6
