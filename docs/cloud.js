@@ -92,6 +92,10 @@
       }
       return {date, dates, report, time: '7:00ごろ', building: false, error: null};
     }
+    if (u.pathname === '/api/events') {
+      const key = await ready();
+      return open(key, await get('d/events.json'));
+    }
     if (u.pathname === '/api/watch') {
       if (body) {
         const list = watch().filter(w => w.sym !== body.sym);
