@@ -3,6 +3,9 @@ on:
   schedule: # UTC。日本時間 6:37 と、失敗や遅れにそなえて 7:17
     - cron: "37 21 * * *"
     - cron: "17 22 * * *"
+    # TOBなどの発表だけを見る。日本時間の平日 8:07〜20:07 に1時間ごと
+    - cron: "7 23 * * 0-4"
+    - cron: "7 0-11 * * 1-5"
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,8 +22,11 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     env:
       TZ: Asia/Tokyo
+      KABU_NEW: /tmp/kabu-new.json
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
@@ -29,6 +35,7 @@ jobs:
         run: python cloud_build.py
         env:
           KABU_PASSPHRASE: ${{ secrets.KABU_PASSPHRASE }}
+          KABU_MODE: ${{ startsWith(github.event.schedule, '7 ') && 'events' || 'all' }}
           KABU_SKIP_IF_DONE: ${{ github.event_name == 'schedule' && '1' || '0' }}
       - name: 保存する
         run: |
@@ -41,3 +48,5 @@ jobs:
           path: docs
       - id: deploy
         uses: actions/deploy-pages@v5
+      - name: 新しい発表を通知する
+        run: python cloud_build.py notify
