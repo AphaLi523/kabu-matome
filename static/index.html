@@ -43,6 +43,7 @@ a.link small{color:var(--sub);margin-left:6px}
 .tabs button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--card);font-weight:700}
 .del{min-height:32px;padding:0 10px;font-size:13px;color:var(--sub)}
 #q{width:100%}.hit{display:flex;justify-content:space-between;gap:12px;width:100%;margin-top:6px;text-align:left}
+details{margin-top:12px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accent)}details a{color:var(--accent)}#topic{overflow-wrap:anywhere;margin:8px 0;user-select:all}
 footer{color:var(--sub);font-size:13px}
 </style>
 </head>
@@ -50,6 +51,14 @@ footer{color:var(--sub);font-size:13px}
 <header><h1>株価まとめ</h1><select id="date" aria-label="日付をえらぶ"></select><button id="refresh">今すぐ更新</button></header>
 <p class="msg" id="msg" role="status"></p>
 <section class="card"><h2>気になること</h2><ul class="points" id="points"></ul></section>
+<section class="card"><h2>TOB・買収などの発表</h2>
+<div class="tabs" id="evkind"></div><p class="msg" id="evmsg" role="status"></p><div id="events"></div>
+<button id="evmore" hidden>もっと見る</button>
+<details id="push" hidden><summary>スマホに通知する</summary>
+<ol><li>「ntfy」という無料アプリを入れる(<a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener noreferrer">iPhone</a> / <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener noreferrer">Android</a>)</li>
+<li>下のボタンで通知の名前をコピーする</li><li>ntfyの「＋」を押して、貼りつけて登録する</li></ol>
+<button id="copy">通知の名前をコピー</button><p class="msg" id="topic"></p>
+<p class="msg">この名前を知っている人は通知を見られるから、人には教えないでね。</p></details></section>
 <section class="card"><h2>市場のようす</h2><div class="idx" id="idx"></div></section>
 <div class="cols">
 <div>
@@ -118,6 +127,28 @@ async function loadWatch(){
     const news=Object.fromEntries((rep?rep.watch:[]).map(i=>[i.sym,i.news]));
     $('watch').replaceChildren(...(j.items.length?j.items.map(i=>row({...i,news:news[i.sym]||[]},async(i,b)=>{b.disabled=true;try{await api('/api/watch',{action:'remove',sym:i.sym});await loadWatch()}catch(e){b.disabled=false;$('wmsg').textContent=e.message}})):[el('p','msg','上の欄から、気になる銘柄を追加してね')]));
   }catch(e){$('wmsg').textContent=e.message}}
+const EV={tob:['TOB・買収','「差」は、買付価格が今の株価より何%高いか。マイナスなら今の株価のほうが高いよ。TOBは条件が変わったり、成立しないこともあるよ'],up:['上方修正・増配','見出しに「上方修正」「増配」などと書いてある発表。「業績予想の修正」だけのものは入らないよ'],buyback:['自社株買い','会社が自分の株を買うという発表'],split:['株式分割','1株を何株かに分けるという発表']};
+let evs=null,evk='tob',evAll=false;
+function evRow(e){
+  const yen=e.region==='jp',money=n=>yen?n.toLocaleString('ja-JP')+'円':'$'+n.toFixed(2),t=new Date(e.time);
+  const name=yen?`${e.name}${e.sym?` (${e.sym.replace('.T','')})`:''}`:'アメリカ株';
+  const head=el('div','name',name,el('span','tag',e.kind==='merge'?'経営統合':e.stage));
+  const nums=e.kind!=='tob'?'':[e.offer?'買付価格 '+money(e.offer):'買付価格は発表を見てね',e.price&&`株価 ${money(e.price)}${e.pricedate?`(${day(e.pricedate)})`:''}`].filter(Boolean).join(' ・ ');
+  return el('div','row',head,el('div','pct num '+dir(e.gap),e.gap==null?'':`差 ${e.gap>0?'+':''}${e.gap.toFixed(1)}%`),nums?el('div','meta',nums):null,
+    el('div','news',link({title:e.title,url:e.url,time:e.time,source:e.source||'会社の発表'})))}
+function drawEvents(){
+  tabs($('evkind'),Object.entries(EV).map(([k,v])=>[k,v[0]]),evk,k=>{evk=k;evAll=false;drawEvents()});
+  // 同じ会社のTOBは、いちばん新しい発表だけを出す
+  const seen=new Set(),items=(evs?evs.items:[]).filter(e=>!e.hidden&&(evk==='tob'?e.kind==='tob'||e.kind==='merge':e.kind===evk))
+    .filter(e=>{if(e.kind!=='tob'||!e.sym)return true;if(seen.has(e.sym))return false;seen.add(e.sym);return true});
+  const c=evs&&evs.updated&&new Date(evs.updated);
+  $('evmsg').textContent=[EV[evk][1],c&&`${c.getMonth()+1}/${c.getDate()} ${c.getHours()}:${String(c.getMinutes()).padStart(2,'0')} に確認`,...(evs?evs.errors:[])].filter(Boolean).join(' ・ ');
+  $('events').replaceChildren(...(items.length?items.slice(0,evAll?undefined:5).map(evRow):[el('p','msg',evs?'今のところないよ':'まだ集めてないよ')]));
+  $('evmore').hidden=evAll||items.length<=5;$('evmore').textContent=`もっと見る(あと${items.length-5}件)`;
+  $('push').hidden=!(evs&&evs.topic);$('topic').textContent=evs&&evs.topic||''}
+async function loadEvents(){try{evs=await api('/api/events')}catch(e){}drawEvents()}
+$('evmore').onclick=()=>{evAll=true;drawEvents()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(evs.topic);$('copy').textContent='コピーしたよ'}catch(e){$('copy').textContent='下の名前を長押ししてコピーしてね'}};
 let timer,seq=0;
 $('q').oninput=()=>{clearTimeout(timer);const mine=++seq,q=$('q').value.trim();if(!q){$('hits').replaceChildren();return}
   timer=setTimeout(async()=>{let items=[];try{items=(await api('/api/search?q='+encodeURIComponent(q))).items}catch(e){}
@@ -126,8 +157,8 @@ $('q').oninput=()=>{clearTimeout(timer);const mine=++seq,q=$('q').value.trim();i
       b.onclick=async()=>{b.disabled=true;try{await api('/api/watch',{action:'add',...i});seq++;$('q').value='';$('hits').replaceChildren();await loadWatch()}catch(e){b.disabled=false;$('wmsg').textContent=e.message}};return b}):[el('p','msg','見つからなかったよ')]))},350)};
 $('date').onchange=()=>load($('date').value);
 $('refresh').onclick=async()=>{$('refresh').disabled=true;try{await api('/api/refresh',{})}catch(e){}load()};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){load(shown===latest?null:shown);loadWatch()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){load(shown===latest?null:shown);loadWatch();loadEvents()}});
 $('refresh').hidden=!!cloud;
-load().then(loadWatch);
+load().then(()=>{loadWatch();loadEvents()});
 </script>
 </body></html>
